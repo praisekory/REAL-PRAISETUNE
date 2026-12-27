@@ -1,0 +1,58 @@
+# Builds PraiseTune as ONE standalone .vst3 file and publishes it on the
+# repo's "Releases" page (right-hand side of the repo home page).
+name: Build PraiseTune
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --target PraiseTune_VST3 --parallel 4
+      - name: Make single-file PraiseTune.vst3
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "build/PraiseTune_artefacts/Release/VST3/PraiseTune.vst3/Contents/x86_64-win/PraiseTune.vst3" "dist/PraiseTune.vst3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PraiseTune-Windows
+          path: dist/PraiseTune.vst3
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: PraiseTune (latest build)
+          files: dist/PraiseTune.vst3
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --target PraiseTune_VST3 --parallel 4
+      - name: Sign and zip
+        run: |
+          codesign --force --deep -s - build/PraiseTune_artefacts/Release/VST3/PraiseTune.vst3
+          cd build/PraiseTune_artefacts/Release/VST3 && zip -qr ../../../../PraiseTune-macOS.zip PraiseTune.vst3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PraiseTune-macOS
+          path: PraiseTune-macOS.zip
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: PraiseTune (latest build)
+          files: PraiseTune-macOS.zip
