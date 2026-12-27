@@ -13,7 +13,7 @@ public:
 };
 
 class PraiseTuneAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                      private juce::Timer
+                                       private juce::Timer
 {
 public:
     explicit PraiseTuneAudioProcessorEditor (PraiseTuneAudioProcessor&);
@@ -21,30 +21,38 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     void timerCallback() override;
     void setupKnob (juce::Slider&, juce::Label&, const juce::String& name);
+    bool isNoteOn (int pc) const;
+    int  noteAt (juce::Point<float>) const;
+    void toggleNote (int pc);
+    void resetNotes();
 
     PraiseTuneAudioProcessor& audioProcessor;
     PraiseTuneLookAndFeel lnf;
 
     juce::ComboBox keyBox, scaleBox;
     juce::Label keyLabel, scaleLabel;
+    juce::TextButton resetButton { "RESET NOTES" };
 
-    juce::Slider retuneKnob, amountKnob, transposeKnob, mixKnob;
-    juce::Label  retuneLabel, amountLabel, transposeLabel, mixLabel;
+    juce::Slider retuneKnob, stabKnob, amountKnob, transposeKnob, mixKnob;
+    juce::Label  retuneLabel, stabLabel, amountLabel, transposeLabel, mixLabel;
 
     using ComboAttachment  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     std::unique_ptr<ComboAttachment>  keyAtt, scaleAtt;
-    std::unique_ptr<SliderAttachment> retuneAtt, amountAtt, transposeAtt, mixAtt;
+    std::unique_ptr<SliderAttachment> retuneAtt, stabAtt, amountAtt, transposeAtt, mixAtt;
 
-    juce::Rectangle<int> displayArea;
+    juce::Rectangle<int> displayArea, keyboardArea;
+    juce::Rectangle<float> keyRect[12];
 
     // smoothed display values
     float shownInputCents = 0.0f, shownOutputCents = 0.0f;
     float shownMidi = 0.0f;
+    float shownHeat[12] {};
     int   shownTarget = -1;
     int   holdFrames = 0;
 

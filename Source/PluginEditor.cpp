@@ -66,6 +66,8 @@ PraiseTuneLookAndFeel::PraiseTuneLookAndFeel()
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));
     setColour (juce::PopupMenu::highlightedTextColourId, textHi);
     setColour (juce::Label::textColourId, textLo);
+    setColour (juce::TextButton::buttonColourId, panel);
+    setColour (juce::TextButton::textColourOffId, halo);
     setColour (juce::Slider::textBoxTextColourId, textHi);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
@@ -139,22 +141,28 @@ PraiseTuneAudioProcessorEditor::PraiseTuneAudioProcessorEditor (PraiseTuneAudioP
         addAndMakeVisible (*label);
     }
 
+    resetButton.onClick = [this] { resetNotes(); };
+    addAndMakeVisible (resetButton);
+
     setupKnob (retuneKnob,    retuneLabel,    "RETUNE SPEED");
+    setupKnob (stabKnob,      stabLabel,      "STABILIZER");
     setupKnob (amountKnob,    amountLabel,    "AMOUNT");
     setupKnob (transposeKnob, transposeLabel, "TRANSPOSE");
     setupKnob (mixKnob,       mixLabel,       "MIX");
 
-    retuneAtt    = std::make_unique<SliderAttachment> (params, "retune",    retuneKnob);
-    amountAtt    = std::make_unique<SliderAttachment> (params, "amount",    amountKnob);
-    transposeAtt = std::make_unique<SliderAttachment> (params, "transpose", transposeKnob);
-    mixAtt       = std::make_unique<SliderAttachment> (params, "mix",       mixKnob);
+    retuneAtt    = std::make_unique<SliderAttachment> (params, "retune",     retuneKnob);
+    stabAtt      = std::make_unique<SliderAttachment> (params, "stabilizer", stabKnob);
+    amountAtt    = std::make_unique<SliderAttachment> (params, "amount",     amountKnob);
+    transposeAtt = std::make_unique<SliderAttachment> (params, "transpose",  transposeKnob);
+    mixAtt       = std::make_unique<SliderAttachment> (params, "mix",        mixKnob);
 
     retuneKnob.setTextValueSuffix (" ms");
+    stabKnob.setTextValueSuffix (" %");
     amountKnob.setTextValueSuffix (" %");
     transposeKnob.setTextValueSuffix (" st");
     mixKnob.setTextValueSuffix (" %");
 
-    setSize (640, 400);
+    setSize (760, 640);
     startTimerHz (30);
 }
 
@@ -178,6 +186,60 @@ void PraiseTuneAudioProcessorEditor::setupKnob (juce::Slider& s, juce::Label& l,
     addAndMakeVisible (l);
 }
 
+//==============================================================================
+bool PraiseTuneAudioProcessorEditor::isNoteOn (int pc) const
+{
+    auto& a = audioProcessor.apvts;
+    const int key   = juce::jlimit (0, 11, (int) a.getRawParameterValue ("key")->load());
+    const int scale = juce::jlimit (0, (int) praisetune::Scale::NumScales - 1, (int) a.getRawParameterValue ("scale")->load());
+    bool preset[12];
+    praisetune::buildNoteMask (key, (praisetune::Scale) scale, preset);
+    const bool flipped = a.getRawParameterValue ("flip" + juce::String (pc))->load() > 0.5f;
+    return preset[pc] != flipped;
+}
+
+int PraiseTuneAudioProcessorEditor::noteAt (juce::Point<float> pt) const
+{
+    static const int blacks[] = { 1, 3, 6, 8, 10 };
+    for (int pc : blacks)                       // black keys sit on top, so test them first
+        if (keyRect[pc].contains (pt)) return pc;
+    for (int pc = 0; pc < 12; ++pc)
+        if (keyRect[pc].contains (pt)) return pc;
+    return -1;
+}
+
+void PraiseTuneAudioProcessorEditor::toggleNote (int pc)
+{
+    if (auto* prm = audioProcessor.apvts.getParameter ("flip" + juce::String (pc)))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
+        prm->endChangeGesture();
+    }
+}
+
+void PraiseTuneAudioProcessorEditor::resetNotes()
+{
+    for (int pc = 0; pc < 12; ++pc)
+        if (auto* prm = audioProcessor.apvts.getParameter ("flip" + juce::String (pc)))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (0.0f);
+            prm->endChangeGesture();
+        }
+}
+
+void PraiseTuneAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
+{
+    const int pc = noteAt (e.position);
+    if (pc >= 0)
+    {
+        toggleNote (pc);
+        repaint (keyboardArea);
+    }
+}
+
+//==============================================================================
 void PraiseTuneAudioProcessorEditor::timerCallback()
 {
     const int target = audioProcessor.targetNote.load();
@@ -197,9 +259,18 @@ void PraiseTuneAudioProcessorEditor::timerCallback()
     {
         shownTarget = -1;
     }
+
+    float peak = 0.5f;
+    for (int i = 0; i < 12; ++i)
+        peak = juce::jmax (peak, audioProcessor.heat[i].load());
+    for (int i = 0; i < 12; ++i)
+        shownHeat[i] += (audioProcessor.heat[i].load() / peak - shownHeat[i]) * 0.25f;
+
     repaint (displayArea);
+    repaint (keyboardArea);
 }
 
+//==============================================================================
 void PraiseTuneAudioProcessorEditor::paint (juce::Graphics& g)
 {
     // background: deep violet with a glowing halo behind the title
@@ -218,7 +289,7 @@ void PraiseTuneAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (textLo);
     g.drawText ("glowing pitch correction", 26, 46, 220, 16, juce::Justification::centredLeft);
 
-    // display panel
+    // ---- pitch display panel ------------------------------------------------
     auto d = displayArea.toFloat();
     g.setColour (panel);
     g.fillRoundedRectangle (d, 12.0f);
@@ -248,7 +319,6 @@ void PraiseTuneAudioProcessorEditor::paint (juce::Graphics& g)
                        : juce::String ("no pitch"),
                 noteArea.removeFromTop (20), juce::Justification::centred);
 
-    // cents meter
     inner.removeFromLeft (16);
     auto meter = inner.withSizeKeepingCentre (inner.getWidth(), 56).toFloat();
     const float midX = meter.getCentreX();
@@ -279,7 +349,6 @@ void PraiseTuneAudioProcessorEditor::paint (juce::Graphics& g)
         glowDot (g, xFor (shownInputCents), cy, 6.0f, accent2);
     }
 
-    // legend
     auto legend = displayArea.withTrimmedTop (displayArea.getHeight() - 22).reduced (20, 0);
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
     glowDot (g, (float) legend.getRight() - 166.0f, (float) legend.getY() + 8.0f, 3.5f, accent2);
@@ -289,6 +358,66 @@ void PraiseTuneAudioProcessorEditor::paint (juce::Graphics& g)
     g.fillRect ((float) legend.getRight() - 100.0f, (float) legend.getY() + 2.0f, 3.0f, 12.0f);
     g.setColour (textLo);
     g.drawText ("corrected", legend.getRight() - 92, legend.getY(), 80, 16, juce::Justification::centredLeft);
+
+    // ---- note keyboard + heat map ---------------------------------------------
+    auto k = keyboardArea.toFloat();
+    g.setColour (panel);
+    g.fillRoundedRectangle (k, 12.0f);
+    juce::Path kedge;
+    kedge.addRoundedRectangle (k, 12.0f);
+    g.setColour (accent2.withAlpha (0.08f));
+    g.strokePath (kedge, juce::PathStrokeType (5.0f));
+    g.setColour (panelEdge.brighter (0.3f));
+    g.strokePath (kedge, juce::PathStrokeType (1.2f));
+
+    g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+    g.setColour (textLo);
+    g.drawText ("NOTES  -  click a key to turn it on or off.  Glow = notes you've been singing.",
+                keyboardArea.getX() + 16, keyboardArea.getY() + 8, 480, 16, juce::Justification::centredLeft);
+
+    static const int whites[] = { 0, 2, 4, 5, 7, 9, 11 };
+    static const int blacks[] = { 1, 3, 6, 8, 10 };
+    const int targetPc = active ? (shownTarget % 12 + 12) % 12 : -1;
+
+    auto drawKey = [&] (int pc, bool black)
+    {
+        const auto r = keyRect[pc];
+        const bool on = isNoteOn (pc);
+        const float hv = juce::jlimit (0.0f, 1.0f, shownHeat[pc]);
+
+        juce::Colour base = black ? (on ? juce::Colour (0xff5a3fd6) : juce::Colour (0xff07040f))
+                                  : (on ? juce::Colour (0xff3b3a78) : juce::Colour (0xff0e0922));
+        g.setColour (base);
+        g.fillRoundedRectangle (r, 5.0f);
+
+        if (on && hv > 0.01f)       // heat glow rising from the bottom of the key
+        {
+            g.setGradientFill (juce::ColourGradient (accent2.withAlpha (0.15f + 0.65f * hv), r.getCentreX(), r.getBottom(),
+                                                     accent2.withAlpha (0.0f), r.getCentreX(), r.getY(), false));
+            g.fillRoundedRectangle (r, 5.0f);
+        }
+
+        g.setColour (on ? accent.withAlpha (0.55f) : panelEdge);
+        g.drawRoundedRectangle (r, 5.0f, 1.0f);
+
+        if (pc == targetPc)
+        {
+            juce::Path p;
+            p.addRoundedRectangle (r, 5.0f);
+            glowStroke (g, p, halo, 2.0f);
+        }
+
+        if (! black)
+        {
+            g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
+            g.setColour (on ? textHi : textLo.withAlpha (0.5f));
+            g.drawText (noteName (pc + 60).dropLastCharacters (2), r.toNearestInt().removeFromBottom (20),
+                        juce::Justification::centred);
+        }
+    };
+
+    for (int pc : whites) drawKey (pc, false);
+    for (int pc : blacks) drawKey (pc, true);
 }
 
 void PraiseTuneAudioProcessorEditor::resized()
@@ -306,15 +435,32 @@ void PraiseTuneAudioProcessorEditor::resized()
 
     area.removeFromTop (14);
     displayArea = area.removeFromTop (150);
-    area.removeFromTop (14);
+    area.removeFromTop (12);
+    keyboardArea = area.removeFromTop (150);
+    area.removeFromTop (12);
 
-    const int w = area.getWidth() / 4;
-    juce::Slider* knobs[] = { &retuneKnob, &amountKnob, &transposeKnob, &mixKnob };
-    juce::Label* labels[] = { &retuneLabel, &amountLabel, &transposeLabel, &mixLabel };
-    for (int i = 0; i < 4; ++i)
+    // keyboard geometry
+    auto kb = keyboardArea.reduced (16, 0).withTrimmedTop (32).withTrimmedBottom (14).toFloat();
+    resetButton.setBounds (keyboardArea.getRight() - 16 - 110, keyboardArea.getY() + 6, 110, 22);
+
+    static const int whites[] = { 0, 2, 4, 5, 7, 9, 11 };
+    static const int blacks[] = { 1, 3, 6, 8, 10 };
+    static const int blackBoundary[] = { 1, 2, 4, 5, 6 };   // between which white keys each black key sits
+    const float ww = kb.getWidth() / 7.0f;
+    for (int i = 0; i < 7; ++i)
+        keyRect[whites[i]] = juce::Rectangle<float> (kb.getX() + (float) i * ww + 2.0f, kb.getY(), ww - 4.0f, kb.getHeight());
+    const float bw = ww * 0.56f;
+    for (int i = 0; i < 5; ++i)
+        keyRect[blacks[i]] = juce::Rectangle<float> (kb.getX() + (float) blackBoundary[i] * ww - bw * 0.5f,
+                                                      kb.getY(), bw, kb.getHeight() * 0.58f);
+
+    const int w = area.getWidth() / 5;
+    juce::Slider* knobs[] = { &retuneKnob, &stabKnob, &amountKnob, &transposeKnob, &mixKnob };
+    juce::Label* labels[] = { &retuneLabel, &stabLabel, &amountLabel, &transposeLabel, &mixLabel };
+    for (int i = 0; i < 5; ++i)
     {
         auto col = area.removeFromLeft (w);
         labels[i]->setBounds (col.removeFromTop (18));
-        knobs[i]->setBounds (col.reduced (8, 0));
+        knobs[i]->setBounds (col.reduced (4, 0));
     }
 }

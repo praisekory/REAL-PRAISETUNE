@@ -13,6 +13,12 @@ PraiseTuneAudioProcessor::PraiseTuneAudioProcessor()
     amountParam    = apvts.getRawParameterValue ("amount");
     transposeParam = apvts.getRawParameterValue ("transpose");
     mixParam       = apvts.getRawParameterValue ("mix");
+    stabParam      = apvts.getRawParameterValue ("stabilizer");
+    for (int i = 0; i < 12; ++i)
+    {
+        flipParams[i] = apvts.getRawParameterValue ("flip" + juce::String (i));
+        heat[i].store (0.0f);
+    }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout PraiseTuneAudioProcessor::createParameterLayout()
@@ -36,6 +42,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout PraiseTuneAudioProcessor::cr
         AudioParameterFloatAttributes().withLabel ("ms")));
 
     layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { "stabilizer", 1 }, "Note Stabilizer",
+        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 12.0f,
+        AudioParameterFloatAttributes().withLabel ("%")));
+
+    static const char* noteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    for (int i = 0; i < 12; ++i)
+        layout.add (std::make_unique<AudioParameterBool> (
+            ParameterID { "flip" + String (i), 1 }, String ("Toggle ") + noteNames[i], false));
+
+    layout.add (std::make_unique<AudioParameterFloat> (
         ParameterID { "amount", 1 }, "Amount",
         NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
         AudioParameterFloatAttributes().withLabel ("%")));
@@ -55,6 +71,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PraiseTuneAudioProcessor::cr
 
 void PraiseTuneAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    currentSampleRate = sampleRate;
     corrector.prepare (sampleRate);
     monoBuffer.setSize (1, juce::jmax (samplesPerBlock, 512), false, true, false);
     setLatencySamples (corrector.getLatencySamples());
@@ -83,8 +100,13 @@ void PraiseTuneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         return;
 
     praisetune::PitchCorrector::Params p;
-    p.key       = juce::jlimit (0, 11, (int) keyParam->load());
-    p.scale     = (praisetune::Scale) juce::jlimit (0, (int) praisetune::Scale::NumScales - 1, (int) scaleParam->load());
+    bool preset[12];
+    praisetune::buildNoteMask (juce::jlimit (0, 11, (int) keyParam->load()),
+                               (praisetune::Scale) juce::jlimit (0, (int) praisetune::Scale::NumScales - 1, (int) scaleParam->load()),
+                               preset);
+    for (int i = 0; i < 12; ++i)
+        p.noteOn[i] = preset[i] != (flipParams[i]->load() > 0.5f);   // keyboard clicks flip the preset
+    p.stabilizer = stabParam->load() * 0.005f;
     p.retuneMs  = retuneParam->load();
     p.amount    = amountParam->load() * 0.01f;
     p.transpose = transposeParam->load();
@@ -109,6 +131,19 @@ void PraiseTuneAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
 
         for (int ch = 0; ch < numOut; ++ch)
             juce::FloatVectorOperations::copy (buffer.getWritePointer (ch, start), mono, n);
+    }
+
+    // heat map: decays over ~6 s, grows while a pitch class is being sung
+    {
+        const float decay = std::exp (-(float) numSamples / (float) (currentSampleRate * 6.0));
+        const int t = corrector.getTargetNote();
+        for (int i = 0; i < 12; ++i)
+            heat[i].store (heat[i].load() * decay);
+        if (t >= 0)
+        {
+            const int pc = (t % 12 + 12) % 12;
+            heat[pc].store (heat[pc].load() + (float) numSamples / (float) currentSampleRate);
+        }
     }
 
     detectedHz.store   (corrector.getDetectedHz());

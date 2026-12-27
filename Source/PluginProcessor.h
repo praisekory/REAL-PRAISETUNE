@@ -41,6 +41,7 @@ public:
     std::atomic<float> detectedMidi { 0.0f };
     std::atomic<float> currentShift { 0.0f };
     std::atomic<int>   targetNote   { -1 };
+    std::atomic<float> heat[12];          // how much each pitch class has been sung recently
 
 private:
     praisetune::PitchCorrector corrector;
@@ -52,6 +53,9 @@ private:
     std::atomic<float>* amountParam    = nullptr;
     std::atomic<float>* transposeParam = nullptr;
     std::atomic<float>* mixParam       = nullptr;
+    std::atomic<float>* stabParam      = nullptr;
+    std::atomic<float>* flipParams[12] {};
+    double currentSampleRate = 44100.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PraiseTuneAudioProcessor)
 };

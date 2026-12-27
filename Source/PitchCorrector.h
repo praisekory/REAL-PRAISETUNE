@@ -44,6 +44,14 @@ inline const bool* scaleMask (Scale s)
     return masks[(int) s];
 }
 
+/** Builds the 12-note on/off mask (indexed by absolute pitch class, C = 0) for a key + scale. */
+inline void buildNoteMask (int key, Scale scale, bool* out)
+{
+    const bool* m = scaleMask (scale);
+    for (int pc = 0; pc < 12; ++pc)
+        out[pc] = m[((pc - key) % 12 + 12) % 12];
+}
+
 //==============================================================================
 class YinDetector
 {
@@ -139,8 +147,8 @@ class PitchCorrector
 public:
     struct Params
     {
-        int   key        = 0;               // 0 = C ... 11 = B
-        Scale scale      = Scale::Chromatic;
+        bool  noteOn[12] { true, true, true, true, true, true, true, true, true, true, true, true };
+        float stabilizer = 0.06f;           // semitones of note-hold hysteresis (0 = off, max 0.5)
         float retuneMs   = 20.0f;           // 0 = instant (hard-tune effect)
         float amount     = 1.0f;            // 0..1, how much correction to apply
         float transpose  = 0.0f;            // semitones
@@ -259,15 +267,18 @@ public:
     float getCurrentShift() const   { return (float) currentShift; }
 
     // Utility: nearest note in key/scale to a fractional MIDI note.
-    static int snapToScale (double midi, int key, Scale scale)
+    static int snapToScale (double midi, const bool* mask)
     {
-        const bool* mask = scaleMask (scale);
         const int centre = (int) std::lround (midi);
+        bool any = false;
+        for (int i = 0; i < 12; ++i) any = any || mask[i];
+        if (! any) return centre;
+
         int best = centre;
         double bestDist = 1.0e9;
         for (int n = centre - 6; n <= centre + 6; ++n)
         {
-            if (! mask[((n - key) % 12 + 12) % 12]) continue;
+            if (! mask[(n % 12 + 12) % 12]) continue;
             const double d = std::abs (midi - n);
             if (d < bestDist) { bestDist = d; best = n; }
         }
@@ -343,10 +354,10 @@ private:
         detectedMidi = (float) midi;
 
         // note selection with a little hysteresis to stop flip-flopping
-        int note = snapToScale (midi, params.key, params.scale);
+        int note = snapToScale (midi, params.noteOn);
         if (targetNote >= 0 && note != targetNote
-            && scaleMask (params.scale)[((targetNote - params.key) % 12 + 12) % 12]
-            && std::abs (midi - targetNote) <= std::abs (midi - note) + 0.06)
+            && params.noteOn[(targetNote % 12 + 12) % 12]
+            && std::abs (midi - targetNote) <= std::abs (midi - note) + (double) params.stabilizer)
         {
             note = targetNote;
         }
